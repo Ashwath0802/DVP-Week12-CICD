@@ -105,7 +105,7 @@ pipeline {
         // 7. Push image to DockerHub
         stage('Push to DockerHub') {
             steps {
-                echo 'Checking DockerHub credentials and pushing images...'
+                echo 'Logging in and pushing images to DockerHub...'
 
                 withCredentials([
                     usernamePassword(
@@ -115,41 +115,14 @@ pipeline {
                     )
                 ]) {
 
-                    powershell '''
-                        Write-Host "Checking DockerHub credentials..."
-
-                        Write-Host "Docker username received: $env:DOCKER_USER"
-
-                        $hasPassword = -not [string]::IsNullOrWhiteSpace($env:DOCKER_PASS)
-
-                        Write-Host "Docker PAT received: $hasPassword"
-                        Write-Host "Docker PAT length: $($env:DOCKER_PASS.Length)"
-
-                        if (-not $hasPassword) {
-                            throw "DockerHub PAT is missing"
-                        }
-
-                        if ([string]::IsNullOrWhiteSpace($env:DOCKER_USER)) {
-                            throw "DockerHub username is missing"
-                        }
-
-                        $password = $env:DOCKER_PASS.Trim()
-
-                        $password | docker login `
-                            --username $env:DOCKER_USER `
-                            --password-stdin
-
-                        if ($LASTEXITCODE -ne 0) {
-                            throw "DockerHub login failed"
-                        }
-
-                        Write-Host "DockerHub login successful"
+                    bat '''
+                        @echo off
+                        echo %DOCKER_PASS%| docker login --username %DOCKER_USER% --password-stdin
+                        if errorlevel 1 exit /b 1
                     '''
 
                     bat 'docker push "%IMAGE_NAME%:latest"'
-
                     bat 'docker push "%IMAGE_NAME%:%BUILD_NUMBER%"'
-
                     bat 'docker logout'
                 }
             }
