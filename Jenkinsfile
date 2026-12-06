@@ -25,7 +25,6 @@ pipeline {
         stage('Install Dependencies') {
             steps {
                 echo 'Installing Python dependencies...'
-
                 bat 'python --version'
                 bat 'python -m pip install --upgrade pip'
                 bat 'python -m pip install -r requirements.txt'
@@ -36,10 +35,8 @@ pipeline {
         stage('Build and Test') {
             steps {
                 echo 'Running application tests...'
-
                 bat 'python -m pytest -v --junitxml=test-results.xml'
             }
-
             post {
                 always {
                     junit allowEmptyResults: true,
@@ -117,13 +114,25 @@ pipeline {
                     )
                 ]) {
                     powershell '''
-                        $env:DOCKER_PASS | docker login `
+                        if ([string]::IsNullOrWhiteSpace($env:DOCKER_USER)) {
+                            throw "DockerHub username is missing"
+                        }
+
+                        if ([string]::IsNullOrWhiteSpace($env:DOCKER_PASS)) {
+                            throw "DockerHub PAT is missing"
+                        }
+
+                        $password = $env:DOCKER_PASS.Trim()
+
+                        $password | docker login `
                             --username $env:DOCKER_USER `
                             --password-stdin
 
                         if ($LASTEXITCODE -ne 0) {
                             throw "DockerHub login failed"
                         }
+
+                        Write-Host "DockerHub login successful"
                     '''
 
                     bat 'docker push "%IMAGE_NAME%:latest"'
