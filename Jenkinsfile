@@ -13,6 +13,7 @@ pipeline {
 
     stages {
 
+        // 1. Checkout source code
         stage('Checkout') {
             steps {
                 echo 'Checking out source code from GitHub...'
@@ -20,17 +21,22 @@ pipeline {
             }
         }
 
+        // 2. Install Python dependencies
         stage('Install Dependencies') {
             steps {
                 echo 'Installing Python dependencies...'
+
                 bat 'python --version'
+                bat 'python -m pip install --upgrade pip'
                 bat 'python -m pip install -r requirements.txt'
             }
         }
 
+        // 3. Build and test application
         stage('Build and Test') {
             steps {
                 echo 'Running application tests...'
+
                 bat 'python -m pytest -v --junitxml=test-results.xml'
             }
 
@@ -42,6 +48,7 @@ pipeline {
             }
         }
 
+        // 4. SonarQube code analysis
         stage('SonarQube Analysis') {
             steps {
                 echo 'Running SonarQube code analysis...'
@@ -49,13 +56,23 @@ pipeline {
                 script {
                     def scannerHome = tool 'SonarScanner'
 
-                    withSonarQubeEnv('SonarQube') {
-                        bat "\"${scannerHome}\\bin\\sonar-scanner.bat\""
+                    withCredentials([
+                        string(
+                            credentialsId: 'sonarqube-token',
+                            variable: 'SONAR_TOKEN'
+                        )
+                    ]) {
+                        withSonarQubeEnv('SonarQube') {
+                            bat """
+                                "${scannerHome}\\bin\\sonar-scanner.bat" -Dsonar.token=%SONAR_TOKEN%
+                            """
+                        }
                     }
                 }
             }
         }
 
+        // 5. Check SonarQube Quality Gate
         stage('Quality Gate') {
             steps {
                 echo 'Waiting for SonarQube Quality Gate result...'
@@ -67,24 +84,30 @@ pipeline {
                         echo "Quality Gate Status: ${qualityGate.status}"
 
                         if (qualityGate.status != 'OK') {
-                            error "Pipeline stopped: SonarQube Quality Gate failed!"
+                            error 'Pipeline stopped: SonarQube Quality Gate failed!'
                         }
                     }
                 }
             }
         }
 
+        // 6. Build Docker image
         stage('Docker Build') {
             steps {
                 echo 'Building Docker image...'
 
-                bat 'docker build -t "%IMAGE_NAME%:latest" -t "%IMAGE_NAME%:%BUILD_NUMBER%" .'
+                bat '''
+                    docker build ^
+                    -t "%IMAGE_NAME%:latest" ^
+                    -t "%IMAGE_NAME%:%BUILD_NUMBER%" .
+                '''
             }
         }
 
+        // 7. Push image to DockerHub
         stage('Push to DockerHub') {
             steps {
-                echo 'Logging in and pushing Docker images to DockerHub...'
+                echo 'Logging in and pushing images to DockerHub...'
 
                 withCredentials([
                     usernamePassword(
@@ -93,10 +116,17 @@ pipeline {
                         passwordVariable: 'DOCKER_PASS'
                     )
                 ]) {
-                    bat 'echo %DOCKER_PASS%| docker login --username %DOCKER_USER% --password-stdin'
+                    powershell '''
+                        $env:DOCKER_PASS | docker login `
+                            --username $env:DOCKER_USER `
+                            --password-stdin
+
+                        if ($LASTEXITCODE -ne 0) {
+                            throw "DockerHub login failed"
+                        }
+                    '''
 
                     bat 'docker push "%IMAGE_NAME%:latest"'
-
                     bat 'docker push "%IMAGE_NAME%:%BUILD_NUMBER%"'
 
                     bat 'docker logout'
@@ -104,13 +134,20 @@ pipeline {
             }
         }
 
+        // 8. Deploy application locally
         stage('Deploy Locally') {
             steps {
                 echo 'Deploying application locally...'
 
                 bat 'docker rm -f student-api 2>NUL || exit /b 0'
 
-                bat 'docker run -d --name student-api -p 5000:5000 --restart unless-stopped "%IMAGE_NAME%:latest"'
+                bat '''
+                    docker run -d ^
+                    --name student-api ^
+                    -p 5000:5000 ^
+                    --restart unless-stopped ^
+                    "%IMAGE_NAME%:latest"
+                '''
 
                 echo 'Checking application health...'
 
@@ -133,6 +170,7 @@ pipeline {
                         }
 
                         $attempt++
+
                     } while ($attempt -lt 15)
 
                     throw "Application health check failed!"
@@ -141,10 +179,13 @@ pipeline {
         }
     }
 
+    // Pipeline completion messages
     post {
         success {
             echo 'SUCCESS: CI/CD Pipeline completed successfully!'
+            echo 'Python tests passed.'
             echo 'SonarQube analysis passed.'
+            echo 'Quality Gate passed.'
             echo 'Docker image pushed to DockerHub.'
             echo 'Application deployed locally.'
         }
