@@ -37,6 +37,7 @@ pipeline {
                 echo 'Running application tests...'
                 bat 'python -m pytest -v --junitxml=test-results.xml'
             }
+
             post {
                 always {
                     junit allowEmptyResults: true,
@@ -104,7 +105,7 @@ pipeline {
         // 7. Push image to DockerHub
         stage('Push to DockerHub') {
             steps {
-                echo 'Logging in and pushing images to DockerHub...'
+                echo 'Checking DockerHub credentials and pushing images...'
 
                 withCredentials([
                     usernamePassword(
@@ -113,13 +114,23 @@ pipeline {
                         passwordVariable: 'DOCKER_PASS'
                     )
                 ]) {
+
                     powershell '''
-                        if ([string]::IsNullOrWhiteSpace($env:DOCKER_USER)) {
-                            throw "DockerHub username is missing"
+                        Write-Host "Checking DockerHub credentials..."
+
+                        Write-Host "Docker username received: $env:DOCKER_USER"
+
+                        $hasPassword = -not [string]::IsNullOrWhiteSpace($env:DOCKER_PASS)
+
+                        Write-Host "Docker PAT received: $hasPassword"
+                        Write-Host "Docker PAT length: $($env:DOCKER_PASS.Length)"
+
+                        if (-not $hasPassword) {
+                            throw "DockerHub PAT is missing"
                         }
 
-                        if ([string]::IsNullOrWhiteSpace($env:DOCKER_PASS)) {
-                            throw "DockerHub PAT is missing"
+                        if ([string]::IsNullOrWhiteSpace($env:DOCKER_USER)) {
+                            throw "DockerHub username is missing"
                         }
 
                         $password = $env:DOCKER_PASS.Trim()
@@ -136,6 +147,7 @@ pipeline {
                     '''
 
                     bat 'docker push "%IMAGE_NAME%:latest"'
+
                     bat 'docker push "%IMAGE_NAME%:%BUILD_NUMBER%"'
 
                     bat 'docker logout'
